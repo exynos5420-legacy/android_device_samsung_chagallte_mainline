@@ -1,0 +1,26 @@
+#
+# SPDX-FileCopyrightText: The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# SM-T805 (chagalllte), imported by the common ueventd.rc via ro.hardware.
+
+# Nothing is modalias-loaded: modules come from modules.load.normal
+modalias_handling disabled
+
+# Coldboot: the default single-threaded restorecon -R /sys (~53k entries)
+# took ~10 s on the A15s and gates ro.cold_boot_done. Spread it over the
+# coldboot workers; most of the tree sits below platform/soc.
+parallel_restorecon enabled
+parallel_restorecon_dir /sys
+parallel_restorecon_dir /sys/devices
+parallel_restorecon_dir /sys/devices/platform
+parallel_restorecon_dir /sys/devices/platform/soc
+parallel_restorecon_dir /sys/devices/virtual
+parallel_restorecon_dir /sys/devices/virtual/block
+
+# Panel backlight (LP8556) and touchbutton LED: written by the lights HAL
+/sys/class/backlight/lcd-bl           brightness    0664  system  system
+/sys/devices/platform/led-touchkey/leds/button-backlight  brightness  0664  system  system
+
+# IR blaster (Lineage IR HAL runs as system)
+/dev/lirc*                0660    system     system

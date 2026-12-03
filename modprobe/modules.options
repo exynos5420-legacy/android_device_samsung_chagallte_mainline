@@ -1,0 +1,2 @@
+# Let wpa_supplicant handle roaming so a vanished AP is reported as link loss
+options brcmfmac roamoff=1

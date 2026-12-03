@@ -1,0 +1,15 @@
+# SM-T805 chagalllte (mainline). Custom GPT (the PIT stays stock, it is signed):
+# BOOT 64M = boot image; RECOVERY 64M; MISC 4M = BCB;
+# METADATA 16M; SYSTEM 6G = super; USERDATA = rest.
+
+#<src>                         <mnt_point>  <type>  <mnt_flags and options>                      <fs_mgr_flags>
+system                          /system      ext4    ro,barrier=1                                 wait,logical,first_stage_mount
+vendor                          /vendor      ext4    ro,barrier=1                                 wait,logical,first_stage_mount
+product                         /product     ext4    ro,barrier=1                                 wait,logical,first_stage_mount
+system_ext                      /system_ext  ext4    ro,barrier=1                                 wait,logical,first_stage_mount
+/dev/block/by-name/METADATA     /metadata    ext4    noatime,nosuid,nodev                         wait,check,formattable,first_stage_mount
+/dev/block/by-name/USERDATA     /data        ext4    noatime,nosuid,nodev,noauto_da_alloc,errors=panic  wait,check,formattable,latemount
+/dev/block/by-name/BOOT         /boot        emmc    defaults                                     defaults
+/dev/block/by-name/RECOVERY     /recovery    emmc    defaults                                     defaults
+/dev/block/by-name/MISC         /misc        emmc    defaults                                     defaults
+/dev/block/zram0                none         swap    defaults                                     zramsize=33%

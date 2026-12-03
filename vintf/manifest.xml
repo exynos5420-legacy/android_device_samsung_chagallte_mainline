@@ -1,0 +1,6 @@
+<!--
+    Device manifest: HALs add their own VINTF fragments.
+    target-level 7 = FCM level of PRODUCT_SHIPPING_API_LEVEL 33.
+-->
+<manifest version="8.0" type="device" target-level="7">
+</manifest>

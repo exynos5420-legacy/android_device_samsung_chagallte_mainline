@@ -1,0 +1,5 @@
+# SM-T805 gpio-keys (exynos5420-galaxy-tab-pro-common.dtsi)
+key 114   VOLUME_DOWN
+key 115   VOLUME_UP
+key 116   POWER
+key 172   HOME
