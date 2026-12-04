@@ -18,9 +18,10 @@ parallel_restorecon_dir /sys/devices/platform/soc
 parallel_restorecon_dir /sys/devices/virtual
 parallel_restorecon_dir /sys/devices/virtual/block
 
-# Panel backlight (LP8556) and touchbutton LED: written by the lights HAL
-/sys/class/backlight/lcd-bl           brightness    0664  system  system
-/sys/devices/platform/led-touchkey/leds/button-backlight  brightness  0664  system  system
+# AMOLED brightness (S6TNMR7 smart dimming): written by drm_hwcomposer /
+# the lights HAL
+/sys/class/backlight/panel            brightness    0664  system  graphics
+/sys/class/backlight/panel            bl_power      0664  system  graphics
 
 # IR blaster (Lineage IR HAL runs as system)
 /dev/lirc*                0660    system     system
