@@ -31,6 +31,10 @@ on boot
     write /proc/sys/vm/page-cluster 0
     swapon_all /vendor/etc/fstab.chagalllte
 
+    # XMM7160 firmware (modem.bin TOC) read by the radio HAL
+    chown root radio /dev/block/by-name/RADIO
+    chmod 0440 /dev/block/by-name/RADIO
+
     # AMOLED brightness (S6TNMR7 smart dimming): drm_hwcomposer / lights HAL
     chown system graphics /sys/class/backlight/panel/brightness
     chmod 0664 /sys/class/backlight/panel/brightness

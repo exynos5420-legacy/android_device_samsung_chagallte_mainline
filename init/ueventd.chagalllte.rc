@@ -41,3 +41,5 @@ parallel_restorecon_dir /sys/devices/virtual/block
 # XMM7160 power (modem driver rfkill) and its usbfs nodes for the boot ROM
 /sys/devices/platform/modem/rfkill/rfkill*  state  0660  radio  radio
 /dev/bus/usb/*/*          0660    root       usb
+# XMM7160 main firmware: CDC-ACM IPC/RFS channels (SIPC5 in the radio HAL)
+/dev/ttyACM*              0660    radio      radio
