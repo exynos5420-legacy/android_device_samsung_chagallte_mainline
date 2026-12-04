@@ -1,0 +1,46 @@
+//
+// SPDX-FileCopyrightText: 2026 The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Open radio HAL for the SM-T805: Intel XMM7160 over HSIC (usbfs boot,
+// cdc_acm SIPC5 link), Samsung IPC 4.1. No proprietary libraries.
+//
+
+cc_binary {
+    name: "android.hardware.radio-service.samsung-ipc",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.radio-service.samsung-ipc.rc"],
+    vintf_fragments: ["android.hardware.radio-service.samsung-ipc.xml"],
+    srcs: [
+        "Modem.cpp",
+        "RadioServices.cpp",
+        "VoiceAudio.cpp",
+        "service.cpp",
+        "ipc/IpcClient.cpp",
+        "ipc/SipcLink.cpp",
+        "modem/ModemBoot.cpp",
+        "modem/Rfs.cpp",
+        "modem/UsbBulk.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wno-unused-parameter",
+        "-D_LIBCPP_DISABLE_DEPRECATION_WARNINGS",
+    ],
+    shared_libs: [
+        "android.hardware.radio-V4-ndk",
+        "android.hardware.radio.config-V4-ndk",
+        "android.hardware.radio.data-V4-ndk",
+        "android.hardware.radio.messaging-V4-ndk",
+        "android.hardware.radio.modem-V4-ndk",
+        "android.hardware.radio.network-V4-ndk",
+        "android.hardware.radio.sim-V4-ndk",
+        "android.hardware.radio.voice-V4-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "libcutils",
+        "liblog",
+        "libtinyalsa",
+    ],
+}
