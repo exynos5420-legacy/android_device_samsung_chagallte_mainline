@@ -24,3 +24,19 @@ parallel_restorecon_dir /sys/devices/virtual/block
 
 # IR blaster (Lineage IR HAL runs as system)
 /dev/lirc*                0660    system     system
+
+# MobiCore (t-base) TEE: daemon and fingerprint HAL run as system
+/dev/mobicore             0600    system     system
+/dev/mobicore-user        0666    system     system
+/dev/s5p-smem             0660    system     system
+# VFS61xx fingerprint sensor (power/reset/DRDY)
+/dev/vfsspi               0660    system     system
+
+# XMM7160 modem (Samsung IPC over HSIC): radio HAL runs as radio
+/dev/umts_boot0           0660    radio      radio
+/dev/umts_ipc0            0660    radio      radio
+/dev/umts_rfs0            0660    radio      radio
+/dev/link_pm              0660    radio      radio
+# XMM7160 power (modem driver rfkill) and its usbfs nodes for the boot ROM
+/sys/devices/platform/modem/rfkill/rfkill*  state  0660  radio  radio
+/dev/bus/usb/*/*          0660    root       usb

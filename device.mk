@@ -88,3 +88,36 @@ PRODUCT_COPY_FILES += \
 # Freeform windows (multi-window on a 10.5" tablet)
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml
+
+# Telephony: GSM/UMTS/LTE voice, SMS, data (XMM7160, Samsung IPC 4.1)
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml
+
+PRODUCT_PACKAGES += \
+    android.hardware.radio-service.samsung-ipc
+
+# Fingerprint: VFS61xx swipe sensor via MobiCore (t-base) trustlets
+PRODUCT_PACKAGES += \
+    android.hardware.biometrics.fingerprint-service.chagall \
+    libMcClient \
+    libMcRegistry \
+    mcDriverDaemon
+
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml
+
+# MobiCore TEE images (stock trustlets: allowed prebuilt firmware)
+PRODUCT_COPY_FILES += \
+    $(call find-copy-subdir-files,*,$(DEVICE_PATH)/firmware/mcRegistry,$(TARGET_COPY_OUT_VENDOR)/app/mcRegistry)
+
+# Voice calls: codec paths applied by the radio HAL; the audio HAL exposes
+# the telephony devices and publishes the call route
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/audio/voice_paths.conf:$(TARGET_COPY_OUT_VENDOR)/etc/voice_paths.conf
+
+# Audio: mainline AIDL HAL (ALSA UCM), WM5102 card CHAGALL-WM5102
+PRODUCT_PACKAGES += \
+    alsa-ucm-conf-files-codecs_wm5102
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/audio/ucm2/conf.d/CHAGALL-WM5102/CHAGALL-WM5102.conf:$(TARGET_COPY_OUT_VENDOR)/etc/alsa/ucm2/conf.d/CHAGALL-WM5102/CHAGALL-WM5102.conf \
+    $(DEVICE_PATH)/audio/ucm2/Samsung/chagall-wm5102/HiFi.conf:$(TARGET_COPY_OUT_VENDOR)/etc/alsa/ucm2/Samsung/chagall-wm5102/HiFi.conf

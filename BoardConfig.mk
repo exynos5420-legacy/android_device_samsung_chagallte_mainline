@@ -80,6 +80,9 @@ BOARD_CHAGALLLTE_DYNAMIC_PARTITIONS_PARTITION_LIST := system vendor product syst
 
 BOARD_USES_METADATA_PARTITION := true
 
+# /efs: IMEI, modem NV data, MobiCore auth token (stock EFS partition, never formatted)
+BOARD_ROOT_EXTRA_FOLDERS += efs
+
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := ext4
@@ -94,6 +97,9 @@ TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/fstab/fstab.chagalllte
 # VINTF
 DEVICE_MANIFEST_FILE := \
     $(DEVICE_PATH)/vintf/manifest.xml
+
+# SELinux
+BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 
 # Properties
 TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop

@@ -4,9 +4,9 @@
 #
 
 # Galaxy Tab S 10.5 LTE (Exynos5420, 3 GiB RAM, 32-bit userspace).
-# TODO: LTE modem (HSIC on EHCI port 2) + RIL; Wi-Fi only config until then
-$(call inherit-product, $(SRC_TARGET_DIR)/product/full_base.mk)
-$(call inherit-product, vendor/lineage/config/common_full_tablet_wifionly.mk)
+# LTE (Intel XMM7160 over HSIC): open Samsung IPC radio HAL, telephony product
+$(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
+$(call inherit-product, vendor/lineage/config/common_full_tablet.mk)
 
 # Inherit from device
 $(call inherit-product, device/samsung/chagalllte_mainline/device.mk)
