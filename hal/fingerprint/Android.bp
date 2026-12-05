@@ -1,0 +1,42 @@
+//
+// SPDX-FileCopyrightText: 2026 The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Galaxy Tab S (chagall) fingerprint: VFS61xx swipe sensor matched by the
+// stock MobiCore fingerprint trustlet.
+//
+
+cc_binary {
+    name: "android.hardware.biometrics.fingerprint-service.chagall",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.biometrics.fingerprint-service.chagall.rc"],
+    vintf_fragments: ["android.hardware.biometrics.fingerprint-service.chagall.xml"],
+    srcs: [
+        "CancellationSignal.cpp",
+        "Engine.cpp",
+        "Fingerprint.cpp",
+        "LockoutTracker.cpp",
+        "Session.cpp",
+        "service.cpp",
+        "vfs_tz.c",
+    ],
+    conlyflags: [
+        "-Wno-unused-parameter",
+        "-Wno-sign-compare",
+        "-Wno-unused-variable",
+        "-Wno-unused-function",
+    ],
+    shared_libs: [
+        "android.hardware.biometrics.common-V4-ndk",
+        "android.hardware.biometrics.fingerprint-V4-ndk",
+        "android.hardware.keymaster-V4-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "libcutils",
+        "liblog",
+        "libMcClient",
+        "libsqlite",
+    ],
+    static_libs: ["android.hardware.biometrics.common.util"],
+}

@@ -1,0 +1,8 @@
+on post-fs-data
+    mkdir /data/vendor/fingerprint 0700 system system
+
+service vendor.fingerprint-chagall /vendor/bin/hw/android.hardware.biometrics.fingerprint-service.chagall
+    class late_start
+    user system
+    group system
+    shutdown critical
