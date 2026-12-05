@@ -1,0 +1,14 @@
+on post-fs-data
+    mkdir /data/vendor/mcRegistry 0770 system system
+    mkdir /data/vendor/mcRegistry/TbStorage 0700 system system
+
+on fs
+    chown radio system /efs
+    chmod 0771 /efs
+    mkdir /efs/TEE 0770 radio system
+
+service mobicore /vendor/bin/mcDriverDaemon -r /vendor/app/mcRegistry/FFFFFFFF000000000000000000000001.drbin -r /vendor/app/mcRegistry/ffffffffd0000000000000000000000a.tlbin
+    class core
+    user system
+    group system
+    setenv MC_AUTH_TOKEN_PATH /efs

@@ -1,0 +1,116 @@
+//
+// Trustonic MobiCore (t-base-200) userspace for Exynos5420, built from the
+// BSD-licensed sources (hardware/samsung_slsi/exynos5420/mobicore).
+// Talks to the kernel MobiCore driver (/dev/mobicore, /dev/mobicore-user).
+//
+
+cc_defaults {
+    name: "chagall_mobicore_defaults",
+    vendor: true,
+    cflags: [
+        "-DLOG_ANDROID",
+        "-include buildTag.h",
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+        "-Wno-unused-private-field",
+        "-Wno-unused-function",
+        "-Wno-sign-compare",
+        "-Wno-missing-field-initializers",
+        "-Wno-date-time",
+        "-Wno-format",
+        "-Wno-error",
+        "-fno-strict-aliasing",
+    ],
+    local_include_dirs: [
+        "daemon",
+        "daemon/Common",
+        "daemon/ClientLib/public",
+        "daemon/Registry/Public",
+        "daemon/Daemon/public",
+        "common/LogWrapper",
+        "common/MobiCore/inc",
+        "common/MobiCore/inc/Mci",
+        "common/MobiCore/inc/TlCm",
+        "common/MobiCore/inc/TlCm/2.0",
+        "include/Public",
+    ],
+    shared_libs: ["liblog"],
+}
+
+cc_library_shared {
+    name: "libMcClient",
+    defaults: ["chagall_mobicore_defaults"],
+    cflags: [
+        "-DLOG_TAG=\"McClient\"",
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+    ],
+    local_include_dirs: [
+        "daemon/Kernel",
+        "daemon/Kernel/Platforms/Generic",
+    ],
+    srcs: [
+        "daemon/ClientLib/Device.cpp",
+        "daemon/ClientLib/ClientLib.cpp",
+        "daemon/ClientLib/Session.cpp",
+        "daemon/Common/CMutex.cpp",
+        "daemon/Common/Connection.cpp",
+        "daemon/Kernel/CKMod.cpp",
+        "daemon/Kernel/Platforms/Generic/CMcKMod.cpp",
+    ],
+    export_include_dirs: [
+        "common/MobiCore/inc",
+        "daemon/ClientLib/public",
+    ],
+}
+
+cc_library_shared {
+    name: "libMcRegistry",
+    defaults: ["chagall_mobicore_defaults"],
+    cflags: ["-DLOG_TAG=\"McRegistry\""],
+    srcs: [
+        "daemon/Common/CMutex.cpp",
+        "daemon/Common/Connection.cpp",
+        "daemon/Common/CSemaphore.cpp",
+        "daemon/Common/CThread.cpp",
+        "daemon/Registry/Registry.cpp",
+    ],
+    export_include_dirs: ["daemon/Registry/Public"],
+}
+
+cc_binary {
+    name: "mcDriverDaemon",
+    defaults: ["chagall_mobicore_defaults"],
+    cflags: ["-DLOG_TAG=\"McDaemon\""],
+    init_rc: ["mobicore.chagall.rc"],
+    local_include_dirs: [
+        "daemon/Daemon",
+        "daemon/Daemon/Device",
+        "daemon/Daemon/Device/public",
+        "daemon/Daemon/Device/Platforms/Generic",
+        "daemon/Daemon/Server/public",
+        "daemon/Kernel",
+        "daemon/Kernel/Platforms/Generic",
+        "daemon/Registry",
+    ],
+    srcs: [
+        "daemon/Daemon/MobiCoreDriverDaemon.cpp",
+        "daemon/Daemon/Device/DeviceIrqHandler.cpp",
+        "daemon/Daemon/Device/DeviceScheduler.cpp",
+        "daemon/Daemon/Device/MobiCoreDevice.cpp",
+        "daemon/Daemon/Device/NotificationQueue.cpp",
+        "daemon/Daemon/Device/TrustletSession.cpp",
+        "daemon/Daemon/Device/Platforms/Generic/TrustZoneDevice.cpp",
+        "daemon/Daemon/Server/Server.cpp",
+        "daemon/Daemon/Server/NetlinkServer.cpp",
+        "daemon/Kernel/CKMod.cpp",
+        "daemon/Kernel/Platforms/Generic/CMcKMod.cpp",
+        "daemon/Common/CMutex.cpp",
+        "daemon/Common/Connection.cpp",
+        "daemon/Common/NetlinkConnection.cpp",
+        "daemon/Common/CSemaphore.cpp",
+        "daemon/Common/CThread.cpp",
+        "daemon/Registry/PrivateRegistry.cpp",
+    ],
+    shared_libs: ["libMcClient"],
+}
