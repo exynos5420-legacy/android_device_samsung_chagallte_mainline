@@ -21,4 +21,9 @@
         <item>8</item><item>15</item><item>30</item><item>50</item><item>75</item>
         <item>110</item><item>150</item><item>200</item><item>240</item><item>255</item>
     </integer-array>
+    <!-- EHCI bus 1 is the HSIC link to the XMM7160: UsbService must not open it
+         (string descriptor reads keep the modem out of HSIC L2) -->
+    <string-array name="config_usbHostDenylist" translatable="false">
+        <item>/dev/bus/usb/001</item>
+    </string-array>
 </resources>

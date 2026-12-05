@@ -5,6 +5,7 @@
 
 #define LOG_TAG "xmm7160-boot"
 
+#include <android-base/properties.h>
 #include <string>
 #include "ModemBoot.h"
 
@@ -43,6 +44,7 @@ enum : uint16_t {
     CMD_FLASH_WRITE_BLOCK = 0x804,
 };
 constexpr uint32_t kHwResetMagic = 0x111001;
+constexpr const char* kLinkDown = "/sys/devices/platform/modem/link_down";
 }  // namespace
 
 ModemBoot::ModemBoot(std::string radio, std::string nvPath)
@@ -166,7 +168,16 @@ bool ModemBoot::sendPsi() {
     if (!readAll(&mChipId, 1)) return false;
     uint8_t info[26];
     if (!readAll(info, sizeof(info))) return false;
-    LOG(INFO) << "boot ROM chip id 0x" << std::hex << (int)mChipId;
+    {
+        std::string hex;
+        for (uint8_t b : info) {
+            char s[4];
+            snprintf(s, sizeof(s), "%02x ", b);
+            hex += s;
+        }
+        LOG(INFO) << "boot ROM ack 0x" << std::hex << (int)ack << " chip id 0x" << (int)mChipId
+                  << " info " << hex;
+    }
 
     uint32_t len = psi.size();
     uint8_t head[4] = {kPsiMagic, (uint8_t)len, (uint8_t)(len >> 8),
@@ -181,6 +192,7 @@ bool ModemBoot::sendPsi() {
     uint8_t prev = 0, cur = 0;
     for (int i = 0; i < 40; i++) {
         if (!readAll(&cur, 1)) return false;
+        LOG(INFO) << "PSI byte 0x" << std::hex << (int)cur;
         if (prev == 0x01 && (cur == 0x01 || cur == 0x10)) break;
         prev = cur;
     }
@@ -261,7 +273,17 @@ bool ModemBoot::command(uint16_t cmd, const void* data, size_t len, bool readRep
         return false;
     }
     std::vector<uint8_t> payload(cmd == CMD_SET_PORT_CONFIG ? 0x800 : 0x4000);
-    return readAll(payload.data(), payload.size(), 20000);
+    if (!readAll(payload.data(), payload.size(), 20000)) return false;
+    std::string hex;
+    for (int i = 0; i < 16; i++) {
+        char b[4];
+        snprintf(b, sizeof(b), "%02x ", payload[i]);
+        hex += b;
+    }
+    uint32_t rlen;
+    memcpy(&rlen, &head[4], 4);
+    LOG(INFO) << "EBL reply 0x" << std::hex << cmd << " len 0x" << rlen << ": " << hex;
+    return true;
 }
 
 bool ModemBoot::flash(uint32_t address, const std::vector<uint8_t>& image) {
@@ -350,8 +372,7 @@ bool ModemBoot::mainFirmwarePresent() {
         std::string base = std::string("/sys/bus/usb/devices/") + e->d_name, vid, pid;
         if (::android::base::ReadFileToString(base + "/idVendor", &vid) &&
             ::android::base::ReadFileToString(base + "/idProduct", &pid) &&
-            strtoul(vid.c_str(), nullptr, 16) == kVidIntel &&
-            strtoul(pid.c_str(), nullptr, 16) == kPidMain)
+            isMainFirmware(strtoul(vid.c_str(), nullptr, 16), strtoul(pid.c_str(), nullptr, 16)))
             return true;
     }
     return false;
@@ -367,17 +388,40 @@ bool ModemBoot::boot() {
     // The PSI re-enumerates with its own USB stack.
     if (ok) {
         mUsb.close();
-        ok = openBootDevice(10000) && sendEbl() && secure(entry("SECPACK"), entry("MAIN"), &nv);
+        ok = openBootDevice(10000) && sendEbl();
     }
-    if (ok && entry("LTE") && entry("LTESECPACK"))
+    // Stock cbd, modem type 2 (XMM7160) over HSIC: after the EBL and its port
+    // config there is no host-driven download ("Send Main ----, 0x2" skips
+    // it); the CP raises HOST_WAKEUP and the AP cycles the link (kernel driver)
+    // for the re-enumeration. The XMM626x-style push below stays available.
+    const bool push = ::android::base::GetBoolProperty("persist.vendor.radio.xmm_push", true);
+    if (ok && push) ok = secure(entry("SECPACK"), entry("MAIN"), &nv);
+    if (ok && push && entry("LTE") && entry("LTESECPACK"))
         ok = secure(entry("LTESECPACK"), entry("LTE"), nullptr);
-    if (ok) {
+    if (ok && !push) {
+        // After SetPortConf the EBL comes back with its new USB config: a
+        // bus reset makes the host re-read the descriptors.
+        usleep(300000);
+        LOG(INFO) << "EBL done, port reset for the re-enumeration";
+        mUsb.reset();
+        mUsb.close();
+        if (::android::base::GetBoolProperty("persist.vendor.radio.xmm_cycle", false)) {
+            usleep(8000000);
+            if (!::android::base::WriteStringToFile("1", kLinkDown))
+                PLOG(WARNING) << "Writing " << kLinkDown;
+        }
+    } else if (ok) {
         uint32_t magic = kHwResetMagic;
         ok = command(CMD_HW_RESET, &magic, 4, false);
+        // HSIC cannot see the CP leave: tear the link down from the host
+        // side while the CP is still up, or its main firmware never enumerates.
+        if (ok && ::android::base::GetBoolProperty("persist.vendor.radio.xmm_linkdown", false) &&
+            !::android::base::WriteStringToFile("1", kLinkDown))
+            PLOG(WARNING) << "Writing " << kLinkDown;
     }
     mUsb.close();
-    // The main firmware enumerates as 8087:0940 (cdc_acm + cdc_ncm).
-    for (int i = 0; ok && i < 300 && !mainFirmwarePresent(); i++) usleep(100000);
+    // The main firmware enumerates as 1519:0443 or 8087:0940 (cdc_acm + cdc_ncm).
+    for (int i = 0; ok && i < 600 && !mainFirmwarePresent(); i++) usleep(100000);
     ok = ok && mainFirmwarePresent();
     LOG(ok ? INFO : ERROR) << "XMM7160 boot " << (ok ? "done" : "failed");
     return ok;

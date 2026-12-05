@@ -54,6 +54,7 @@ enum class Event {
     CallState,
     Ring,
     NewSms,          // pdu in payload
+    StkCommand,      // proactive command BER-TLV in payload
     ModemReset,
 };
 
@@ -78,6 +79,9 @@ class Modem {
     uint8_t pinLock = 0;
     uint8_t simCardType = 0;   // 1 SIM, 2 USIM
     std::string imsi, imei, imeisv, baseband, iccid;
+    std::vector<uint8_t> usimAid;   // from SEC_SIMAPPS_INFO, sent with every RSIM access
+    bool stkRunning = false;
+    std::vector<std::vector<uint8_t>> stkPending;  // proactive cmds before STK service runs
     RegInfo voiceReg, dataReg;
     std::string plmn;          // MCC+MNC
     std::string operatorLong, operatorShort;
@@ -96,6 +100,11 @@ class Modem {
     void notify(Event e, const std::vector<uint8_t>& payload = {});
     void initAfterPowerUp();
     void querySim();
+  public:
+    void querySimApps();
+    void readIccid();
+    void stkServiceRunning();
+  private:
     void audioLoop();
     void updateCallAudio();
 

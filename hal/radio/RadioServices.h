@@ -54,7 +54,13 @@ class RadioSim : public RadioSimBase {
     ndk::ScopedAStatus getFacilityLockForApp(int32_t serial, const std::string& facility,
                                              const std::string& password, int32_t serviceClass,
                                              const std::string& appId) override;
-    void onEvent(Event e);
+    ndk::ScopedAStatus reportStkServiceIsRunning(int32_t serial) override;
+    ndk::ScopedAStatus sendTerminalResponseToSim(int32_t serial,
+                                                 const std::string& contents) override;
+    ndk::ScopedAStatus sendEnvelope(int32_t serial, const std::string& contents) override;
+    ndk::ScopedAStatus sendEnvelopeWithStatus(int32_t serial,
+                                              const std::string& contents) override;
+    void onEvent(Event e, const std::vector<uint8_t>& payload = {});
 
   private:
     void pinRequest(int32_t serial, uint8_t type, const std::string& p1, const std::string& p2,

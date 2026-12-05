@@ -149,6 +149,14 @@ bool UsbBulk::write(const void* data, size_t len, int timeoutMs) {
     return true;
 }
 
+bool UsbBulk::reset() {
+    if (ioctl(mFd, USBDEVFS_RESET, 0) < 0) {
+        PLOG(WARNING) << "USBDEVFS_RESET";
+        return false;
+    }
+    return true;
+}
+
 size_t UsbBulk::poll(int timeoutMs) {
     uint8_t buf[16384];
     struct usbdevfs_bulktransfer bt = {.ep = mEpIn, .len = sizeof(buf), .timeout = (unsigned)timeoutMs,

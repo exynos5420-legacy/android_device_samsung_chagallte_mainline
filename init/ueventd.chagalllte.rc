@@ -46,3 +46,6 @@ parallel_restorecon_dir /sys/devices/virtual/block
 /dev/block/mmcblk0p11     0440    root       radio
 # XMM7160 main firmware: CDC-ACM IPC/RFS channels (SIPC5 in the radio HAL)
 /dev/ttyACM*              0660    radio      radio
+# XMM7160 IPC link (baseband-xmm7160 usb driver, HSIC link PM)
+/dev/xmm_ipc              0660    radio      radio
+/sys/devices/platform/modem  link_down  0220  radio  radio

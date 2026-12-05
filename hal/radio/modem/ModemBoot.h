@@ -25,6 +25,10 @@ namespace android::hardware::radio::samsung::modem {
 // SIPC5 link.
 constexpr uint16_t kVidIntel = 0x8087;
 constexpr uint16_t kPidMain = 0x0940;
+// XMM7160 main firmware: 8087:0940 (2 ACM + 4 NCM) or 1519:0443 (Comneon, 3 ACM + 4 NCM)
+inline bool isMainFirmware(unsigned long vid, unsigned long pid) {
+    return (vid == 0x8087 && pid == 0x0940) || (vid == 0x1519 && pid == 0x0443);
+}
 
 struct TocEntry {
     std::string name;

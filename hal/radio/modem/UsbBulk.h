@@ -25,6 +25,8 @@ class UsbBulk {
     bool read(void* data, size_t len, int timeoutMs = 5000);
     // One short bulk-in transfer into the pending buffer; returns bytes pending.
     size_t poll(int timeoutMs);
+    // USB port reset of the open device (re-enumeration with new descriptors)
+    bool reset();
     const std::vector<uint8_t>& pending() const { return mPending; }
     uint16_t pid() const { return mPid; }
 

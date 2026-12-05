@@ -39,7 +39,7 @@ int main() {
     Modem::get().addListener([=](Event e, const std::vector<uint8_t>& payload) {
         config->onEvent(e);
         modem->onEvent(e);
-        sim->onEvent(e);
+        sim->onEvent(e, payload);
         network->onEvent(e);
         voice->onEvent(e);
         messaging->onEvent(e, payload);

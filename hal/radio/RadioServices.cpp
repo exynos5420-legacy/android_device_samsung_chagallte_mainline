@@ -242,18 +242,22 @@ ScopedAStatus RadioSim::getIccCardStatus(int32_t serial) {
     cs.cdmaSubscriptionAppIndex = -1;
     cs.imsSubscriptionAppIndex = -1;
     uint8_t status, lock, type;
+    std::string aidHex;
     {
         std::lock_guard<std::mutex> l(M().mLock);
         status = M().pinStatus;
         lock = M().pinLock;
         type = M().simCardType;
         cs.iccid = M().iccid;
+        aidHex = hexString(M().usimAid.data(), M().usimAid.size());
     }
     cs.slotMap.physicalSlotId = 0;
     cs.slotMap.portId = 0;
     if (cs.cardState == aidlr::sim::CardStatus::STATE_PRESENT) {
         AppStatus app;
-        app.appType = type == 2 ? AppStatus::APP_TYPE_USIM : AppStatus::APP_TYPE_SIM;
+        app.appType = (type == 2 || !aidHex.empty()) ? AppStatus::APP_TYPE_USIM
+                                                     : AppStatus::APP_TYPE_SIM;
+        app.aidPtr = aidHex;
         app.pin1 = PinState::ENABLED_NOT_VERIFIED;
         switch (status) {
             case PIN_INIT_COMPLETE:
@@ -349,23 +353,95 @@ ScopedAStatus RadioSim::getImsiForApp(int32_t serial, const std::string&) {
     return ScopedAStatus::ok();
 }
 
-// SEC_RSIM_ACCESS: {command, u16 fileid, p1, p2, p3, data};
-// response {sw1, sw2, length, data}.
+// USIM FCP template (62 ..) -> 2G GET RESPONSE layout that IccFileHandler parses
+// (stock libsec-ril ConvertToSimResponse).
+static std::vector<uint8_t> fcpToSimResponse(const uint8_t* d, size_t n) {
+    std::vector<uint8_t> r(15, 0);
+    size_t i = 2, end = std::min<size_t>(n, 2 + (size_t)d[1]);
+    unsigned size = 0, recLen = 0, nRec = 0;
+    bool df = false;
+    uint8_t structure = 0;
+    while (i + 2 <= end) {
+        uint8_t tag = d[i], len = d[i + 1];
+        const uint8_t* v = d + i + 2;
+        if (i + 2 + len > end) break;
+        switch (tag) {
+            case 0x82:
+                if (len >= 1) {
+                    if ((v[0] & 0x38) == 0x38) df = true;
+                    else if ((v[0] & 0x07) == 0x02) structure = 1;
+                    else if ((v[0] & 0x07) == 0x06) structure = 3;
+                }
+                if (len >= 5) { recLen = (v[2] << 8) | v[3]; nRec = v[4]; }
+                break;
+            case 0x83:
+                if (len >= 2) { r[4] = v[0]; r[5] = v[1]; }
+                break;
+            case 0x80:
+                if (len >= 2) size = (v[0] << 8) | v[1];
+                break;
+        }
+        i += 2 + len;
+    }
+    if (structure && !size) size = recLen * nRec;
+    r[2] = size >> 8;
+    r[3] = size & 0xff;
+    r[6] = df ? 0x02 : 0x04;
+    r[11] = 0x05;
+    r[12] = 0x02;
+    r[13] = structure;
+    r[14] = recLen & 0xff;
+    return r;
+}
+
+// SEC_RSIM_ACCESS (stock IpcProtocol41::IpcTxGetRsimWithAid):
+// {cmd, apptype, aidlen, aid[16], u16 fileid, npath, u16 path[6], p1, p2, p3, data}
+// apptype 6 = no AID, 0 = USIM app. Response {sw1, sw2, len, data}.
 ScopedAStatus RadioSim::iccIoForApp(int32_t serial, const aidlr::sim::IccIo& io) {
     NEED_MODEM(iccIoForAppResponse, {});
-    std::vector<uint8_t> d = {(uint8_t)io.command, (uint8_t)io.fileId, (uint8_t)(io.fileId >> 8),
-                              (uint8_t)io.p1, (uint8_t)io.p2, (uint8_t)io.p3};
+    auto aid = fromHex(io.aid);
+    if (aid.empty()) {
+        std::lock_guard<std::mutex> l(M().mLock);
+        aid = M().usimAid;
+    }
+    auto path = fromHex(io.path);
+    std::vector<uint8_t> d(37, 0);
+    d[0] = (uint8_t)io.command;
+    d[1] = 0;  // USIM card: stock apptype 0 (6 only without any UICC app)
+    d[2] = (uint8_t)std::min<size_t>(aid.size(), 16);
+    std::copy(aid.begin(), aid.begin() + d[2], d.begin() + 3);
+    d[19] = (uint8_t)io.fileId;
+    d[20] = (uint8_t)(io.fileId >> 8);
+    size_t np = std::min<size_t>(path.size() / 2, 6);
+    d[21] = (uint8_t)np;
+    for (size_t k = 0; k < np; k++) {  // u16 LE file ids
+        d[22 + 2 * k] = path[2 * k + 1];
+        d[23 + 2 * k] = path[2 * k];
+    }
+    d[34] = (uint8_t)io.p1;
+    d[35] = (uint8_t)io.p2;
+    d[36] = (uint8_t)io.p3;
     auto payload = fromHex(io.data);
     d.insert(d.end(), payload.begin(), payload.end());
     auto resp = mResp;
-    M().ipc().send(SEC_RSIM_ACCESS, GET, d, [resp, serial](const Reply& r) {
+    int cmd = io.command, fid = io.fileId;
+    M().ipc().send(SEC_RSIM_ACCESS, GET, d, [resp, serial, cmd, fid](const Reply& r) {
         aidlr::sim::IccIoResult res;
         if (r.ok && r.msg.data.size() >= 3) {
             res.sw1 = r.msg.data[0];
             res.sw2 = r.msg.data[1];
             size_t len = std::min<size_t>(r.msg.data[2], r.msg.data.size() - 3);
-            res.simResponse = hexString(r.msg.data.data() + 3, len);
+            const uint8_t* p = r.msg.data.data() + 3;
+            if (cmd == RSIM_GET_RESPONSE && len >= 2 && p[0] == 0x62) {
+                auto conv = fcpToSimResponse(p, len);
+                res.simResponse = hexString(conv.data(), conv.size());
+            } else {
+                res.simResponse = hexString(p, len);
+            }
         }
+        LOG(INFO) << "SIM_IO raw: " << hexString(r.msg.data.data(), std::min<size_t>(r.msg.data.size(), 24));
+        LOG(INFO) << "SIM_IO " << std::hex << cmd << " " << fid << ": ok=" << r.ok << " res=" << r.phoneRes
+                  << " sw=" << res.sw1 << "/" << res.sw2 << " " << res.simResponse;
         if (resp) resp->iccIoForAppResponse(r.ok ? ok(serial) : err(serial, RadioError::SIM_ERR), res);
     });
     return ScopedAStatus::ok();
@@ -393,8 +469,61 @@ ScopedAStatus RadioSim::getFacilityLockForApp(int32_t serial, const std::string&
     return ScopedAStatus::ok();
 }
 
-void RadioSim::onEvent(Event e) {
+void RadioSim::onEvent(Event e, const std::vector<uint8_t>& payload) {
     if (mInd && (e == Event::SimStatus || e == Event::ModemReset)) mInd->simStatusChanged(UNSOL);
+    if (mInd && e == Event::StkCommand && !payload.empty())
+        mInd->stkProactiveCommand(UNSOL, hexString(payload.data(), payload.size()));
+}
+
+ScopedAStatus RadioSim::reportStkServiceIsRunning(int32_t serial) {
+    if (mResp) mResp->reportStkServiceIsRunningResponse(ok(serial));
+    M().stkServiceRunning();
+    return ScopedAStatus::ok();
+}
+
+// SAT_PROACTIVE_CMD GET {u8 len, terminal response} zero padded to 513 bytes (stock).
+ScopedAStatus RadioSim::sendTerminalResponseToSim(int32_t serial, const std::string& contents) {
+    NEED_MODEM(sendTerminalResponseToSimResponse);
+    auto tr = fromHex(contents);
+    std::vector<uint8_t> d(513, 0);
+    d[0] = (uint8_t)std::min<size_t>(tr.size(), 255);
+    std::copy(tr.begin(), tr.begin() + d[0], d.begin() + 1);
+    auto resp = mResp;
+    M().ipc().send(SAT_PROACTIVE_CMD, GET, d, [resp, serial](const Reply& r) {
+        LOG(INFO) << "STK TR -> " << hexString(r.msg.data.data(), std::min<size_t>(r.msg.data.size(), 4));
+        if (resp) resp->sendTerminalResponseToSimResponse(ok(serial));
+    });
+    return ScopedAStatus::ok();
+}
+
+// SAT_ENVELOPE_CMD EXEC {u8 len, envelope} zero padded to 257 bytes (stock).
+static void sendEnvelopeIpc(const std::string& contents, std::function<void(const Reply&)> cb) {
+    auto env = fromHex(contents);
+    std::vector<uint8_t> d(257, 0);
+    d[0] = (uint8_t)std::min<size_t>(env.size(), 255);
+    std::copy(env.begin(), env.begin() + d[0], d.begin() + 1);
+    M().ipc().send(SAT_ENVELOPE_CMD, EXEC, d, cb);
+}
+
+ScopedAStatus RadioSim::sendEnvelope(int32_t serial, const std::string& contents) {
+    NEED_MODEM(sendEnvelopeResponse, {});
+    auto resp = mResp;
+    sendEnvelopeIpc(contents, [resp, serial](const Reply&) {
+        if (resp) resp->sendEnvelopeResponse(ok(serial), {});
+    });
+    return ScopedAStatus::ok();
+}
+
+ScopedAStatus RadioSim::sendEnvelopeWithStatus(int32_t serial, const std::string& contents) {
+    NEED_MODEM(sendEnvelopeWithStatusResponse, {});
+    auto resp = mResp;
+    sendEnvelopeIpc(contents, [resp, serial](const Reply&) {
+        aidlr::sim::IccIoResult res;
+        res.sw1 = 0x90;
+        res.sw2 = 0x00;
+        if (resp) resp->sendEnvelopeWithStatusResponse(ok(serial), res);
+    });
+    return ScopedAStatus::ok();
 }
 
 /* ================================ Network ================================= */

@@ -32,6 +32,9 @@ constexpr char kRadioPartition[] = "/dev/block/by-name/RADIO";
 
 // tty of interface 0 (first CDC-ACM port) of the main firmware.
 std::string findLinkTty() {
+    // baseband-xmm7160 IPC link (HSIC link PM) when the kernel provides it
+    if (!access("/sys/bus/usb/drivers/xmm7160-ipc/1-2:1.0", F_OK))
+        return "/dev/xmm_ipc";
     std::unique_ptr<DIR, int (*)(DIR*)> d(opendir("/sys/bus/usb/devices"), closedir);
     struct dirent* e;
     while (d && (e = readdir(d.get()))) {
@@ -40,8 +43,8 @@ std::string findLinkTty() {
         std::string base = "/sys/bus/usb/devices/" + dev;
         if (!::android::base::ReadFileToString(base + "/idVendor", &vid) ||
             !::android::base::ReadFileToString(base + "/idProduct", &pid) ||
-            strtoul(vid.c_str(), nullptr, 16) != modem::kVidIntel ||
-            strtoul(pid.c_str(), nullptr, 16) != modem::kPidMain)
+            !modem::isMainFirmware(strtoul(vid.c_str(), nullptr, 16),
+                                   strtoul(pid.c_str(), nullptr, 16)))
             continue;
         std::string ttyDir = base + "/" + dev + ":1.0/tty";
         std::unique_ptr<DIR, int (*)(DIR*)> t(opendir(ttyDir.c_str()), closedir);
@@ -192,13 +195,85 @@ void Modem::initAfterPowerUp() {
     notify(Event::RadioState);
 }
 
+// SEC_SIMAPPS_INFO RESP: {napps, per app 24 bytes: type (0 USIM), aidlen, aid[16], state, ...}
+void Modem::querySimApps() {
+    mIpc.send(SEC_SIMAPPS_INFO, GET, {}, [this](const Reply& r) {
+        if (!r.ok || r.msg.data.empty()) return;
+        const auto& d = r.msg.data;
+        size_t n = d[0];
+        std::vector<uint8_t> aid;
+        for (size_t i = 0; i < n && 1 + 24 * (i + 1) <= d.size(); i++) {
+            const uint8_t* a = d.data() + 1 + 24 * i;
+            if (a[0] == 0 && a[1] > 0 && a[1] <= 16) {
+                aid.assign(a + 2, a + 2 + a[1]);
+                break;
+            }
+        }
+        if (aid.empty()) return;
+        bool changed;
+        {
+            std::lock_guard<std::mutex> lock(mLock);
+            changed = usimAid != aid;
+            usimAid = aid;
+        }
+        LOG(INFO) << "USIM AID " << aid.size() << " bytes";
+        if (changed) {
+            readIccid();
+            notify(Event::SimStatus);
+        }
+    });
+}
+
+// EF_ICCID (2FE2 under 3F00) via RSIM READ BINARY, BCD nibble-swapped.
+void Modem::readIccid() {
+    std::vector<uint8_t> d(37, 0);
+    d[0] = RSIM_READ_BINARY;
+    {
+        std::lock_guard<std::mutex> lock(mLock);
+        d[2] = (uint8_t)std::min<size_t>(usimAid.size(), 16);
+        std::copy(usimAid.begin(), usimAid.begin() + d[2], d.begin() + 3);
+    }
+    d[19] = 0xe2; d[20] = 0x2f;    // fid 2FE2
+    d[21] = 1; d[22] = 0x00; d[23] = 0x3f;  // path 3F00
+    d[36] = 10;
+    mIpc.send(SEC_RSIM_ACCESS, GET, d, [this](const Reply& r) {
+        if (!r.ok || r.msg.data.size() < 3 || r.msg.data[0] != 0x90) return;
+        std::string s;
+        size_t len = std::min<size_t>(r.msg.data[2], r.msg.data.size() - 3);
+        for (size_t i = 0; i < len; i++) {
+            uint8_t b = r.msg.data[3 + i];
+            for (uint8_t nib : {(uint8_t)(b & 0xf), (uint8_t)(b >> 4)})
+                if (nib < 10) s += (char)('0' + nib);
+                else if (nib != 0xf) s += (char)('a' + nib - 10);
+        }
+        LOG(INFO) << "ICCID read (" << s.size() << " digits)";
+        {
+            std::lock_guard<std::mutex> lock(mLock);
+            iccid = s;
+        }
+        notify(Event::SimStatus);
+    });
+}
+
+void Modem::stkServiceRunning() {
+    std::vector<std::vector<uint8_t>> pending;
+    {
+        std::lock_guard<std::mutex> lock(mLock);
+        stkRunning = true;
+        pending.swap(stkPending);
+    }
+    for (auto& c : pending) notify(Event::StkCommand, c);
+}
+
 void Modem::querySim() {
+    querySimApps();
     mIpc.send(SEC_PIN_STATUS, GET, {}, [this](const Reply& r) {
         if (!r.ok) return;
         {
             std::lock_guard<std::mutex> lock(mLock);
             pinStatus = r.msg.u8(0, PIN_CARD_NOT_PRESENT);
             pinLock = r.msg.u8(1);
+            LOG(INFO) << "PIN status resp " << (int)pinStatus << " " << (int)pinLock;
         }
         notify(Event::SimStatus);
     });
@@ -265,7 +340,9 @@ void Modem::onUnsol(const Message& m) {
                 std::lock_guard<std::mutex> lock(mLock);
                 pinStatus = m.u8(0, PIN_CARD_NOT_PRESENT);
                 pinLock = m.u8(1);
+                LOG(INFO) << "PIN status " << (int)m.type << ": " << (int)pinStatus << " " << (int)pinLock;
             }
+            querySimApps();
             if (pinStatus == PIN_INIT_COMPLETE || pinStatus == PIN_PB_INIT_COMPLETE) {
                 mIpc.send(MISC_ME_IMSI, GET, {}, [this](const Reply& r) {
                     if (!r.ok || r.msg.data.empty()) return;
@@ -286,6 +363,12 @@ void Modem::onUnsol(const Message& m) {
             if (d.size() < 3) break;
             RegInfo r{.status = d[2], .act = d[0], .lac = m.u16(4), .cid = m.u32(6),
                       .rejectCause = m.u8(10)};
+            {
+                std::string hx;
+                char b[4];
+                for (uint8_t c : d) { snprintf(b, sizeof(b), "%02x ", c); hx += b; }
+                LOG(INFO) << "NET_REGIST " << hx;
+            }
             {
                 std::lock_guard<std::mutex> lock(mLock);
                 (d[1] == DOMAIN_PS ? dataReg : voiceReg) = r;
@@ -347,8 +430,48 @@ void Modem::onUnsol(const Message& m) {
             notify(Event::NewSms, pdu);
             break;
         }
+        case SAT_PROACTIVE_CMD: {
+            // INDI {u16 len, BER-TLV D0..}
+            if (m.type == RESP || d.size() < 3) break;
+            size_t len = std::min<size_t>(m.u16(0), d.size() - 2);
+            std::vector<uint8_t> cmd(d.begin() + 2, d.begin() + 2 + len);
+            // SET UP EVENT LIST: stock also hands the event list (tag 19/99) to the CP
+            if (cmd.size() > 6 && cmd[2] == 0x81 && cmd[5] == 0x05) {
+                for (size_t i = 2; i + 2 <= cmd.size();) {
+                    uint8_t tag = cmd[i] & 0x7f, l = cmd[i + 1];
+                    if (i + 2 + l > cmd.size()) break;
+                    if (tag == 0x19) {
+                        std::vector<uint8_t> ev(18, 0);
+                        ev[0] = l;
+                        for (size_t k = 0; k < l && k < 17; k++) ev[1 + k] = cmd[i + 2 + k];
+                        mIpc.send(SAT_SETUP_EVENT_LIST, GET, ev);
+                    }
+                    i += 2 + l;
+                }
+            }
+            LOG(INFO) << "STK proactive cmd type " << (cmd.size() > 5 ? (int)cmd[5] : -1);
+            bool running;
+            {
+                std::lock_guard<std::mutex> lock(mLock);
+                running = stkRunning;
+                if (!running) stkPending.push_back(cmd);
+            }
+            if (running) notify(Event::StkCommand, cmd);
+            break;
+        }
+        case SAT_ENVELOPE_CMD:
+            break;  // envelope status NOTI {sw1 sw2 00}
         default:
-            LOG(DEBUG) << "unhandled IPC " << std::hex << m.command << " type " << (int)m.type;
+            {
+                std::string hx;
+                char b[4];
+                for (size_t i = 0; i < d.size() && i < 48; i++) {
+                    snprintf(b, sizeof(b), "%02x ", d[i]);
+                    hx += b;
+                }
+                LOG(INFO) << "unhandled IPC " << std::hex << m.command << " type " << (int)m.type
+                          << ": " << hx;
+            }
             break;
     }
 }
