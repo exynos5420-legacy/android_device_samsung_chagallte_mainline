@@ -61,6 +61,7 @@ class ModemBoot {
     std::vector<TocEntry> mToc;
     UsbBulk mUsb;
     uint8_t mChipId = 0;
+    uint16_t mPsiAck = 0;  // 0xdd01 (stock cbd) or 0xaa00 (XMM626-style PSI)
 };
 
 }  // namespace android::hardware::radio::samsung::modem

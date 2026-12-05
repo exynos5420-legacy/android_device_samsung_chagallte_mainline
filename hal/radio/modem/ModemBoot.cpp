@@ -5,6 +5,7 @@
 
 #define LOG_TAG "xmm7160-boot"
 
+#include <string>
 #include "ModemBoot.h"
 
 #include <android-base/file.h>
@@ -69,11 +70,13 @@ bool ModemBoot::readToc() {
         mToc.push_back(e);
     }
     // MAIN and LTE carry no size: they end where their secure package starts.
+    // The OFFSET entries describe something else and overlap MAIN; skip them.
     for (auto& e : mToc) {
         if (e.size) continue;
         const TocEntry* next = nullptr;
         for (auto& n : mToc)
-            if (n.offset > e.offset && (!next || n.offset < next->offset)) next = &n;
+            if (n.name != "OFFSET" && n.offset > e.offset && (!next || n.offset < next->offset))
+                next = &n;
         if (next) e.size = next->offset - e.offset;
     }
     for (auto& e : mToc)
@@ -127,13 +130,15 @@ bool ModemBoot::readAll(void* data, size_t len, int timeoutMs) {
 }
 
 bool ModemBoot::readAck(uint16_t expected, int timeoutMs) {
-    uint16_t ack = 0;
-    if (!readAll(&ack, sizeof(ack), timeoutMs)) return false;
-    if (ack != expected) {
-        LOG(ERROR) << "ack 0x" << std::hex << ack << " != 0x" << expected;
-        return false;
+    // Like the stock cbd: skip other words, at most 40 reads.
+    for (int i = 0; i < 40; i++) {
+        uint16_t ack = 0;
+        if (!readAll(&ack, sizeof(ack), timeoutMs)) return false;
+        if (ack == expected) return true;
+        LOG(WARNING) << "ack 0x" << std::hex << ack << " while waiting for 0x" << expected;
     }
-    return true;
+    LOG(ERROR) << "no ack 0x" << std::hex << expected;
+    return false;
 }
 
 // Boot ROM, and the PSI after it re-enumerates.
@@ -179,20 +184,20 @@ bool ModemBoot::sendPsi() {
         if (prev == 0x01 && (cur == 0x01 || cur == 0x10)) break;
         prev = cur;
     }
-    // Like the stock cbd: skip other words (e.g. 0xaa00) until 0xdd01, at
-    // most 40 reads.
-    bool psiOk = false;
-    for (int i = 0; i < 40 && !psiOk; i++) {
+    // The stock cbd waits for 0xdd01; this PSI answers 0xaa00 like the
+    // XMM626 one in libsamsung-ipc. Accept either, skip anything else.
+    mPsiAck = 0;
+    for (int i = 0; i < 40 && !mPsiAck; i++) {
         uint16_t w = 0;
         if (!readAll(&w, sizeof(w))) return false;
-        if (w == 0xdd01) psiOk = true;
+        if (w == 0xdd01 || w == 0xaa00) mPsiAck = w;
         else LOG(INFO) << "PSI word 0x" << std::hex << w;
     }
-    if (!psiOk) {
-        LOG(ERROR) << "PSI did not report 0xdd01";
+    if (!mPsiAck) {
+        LOG(ERROR) << "PSI did not ack";
         return false;
     }
-    LOG(INFO) << "PSI running";
+    LOG(INFO) << "PSI running, ack 0x" << std::hex << mPsiAck;
     return true;
 }
 
@@ -200,7 +205,11 @@ bool ModemBoot::sendEbl() {
     std::vector<uint8_t> ebl;
     if (!readImage(*entry("EBL"), &ebl)) return false;
 
-    if (!writeAll(kTxEbl, sizeof(kTxEbl)) || !readAck(0xaa00)) return false;
+    // After a 0xdd01 PSI the stock cbd sends TX_EBL and waits for 0xaa00; a
+    // PSI that already sent 0xaa00 takes the EBL size directly (XMM626).
+    if (mPsiAck != 0xaa00 && (!writeAll(kTxEbl, sizeof(kTxEbl)) || !readAck(0xaa00)))
+        return false;
+    LOG(INFO) << "EBL size 0x" << std::hex << ebl.size();
     uint32_t len = ebl.size();
     if (!writeAll(&len, 4) || !readAck(0xcccc)) return false;
     for (size_t off = 0; off < ebl.size(); off += kEblChunk)
@@ -208,8 +217,16 @@ bool ModemBoot::sendEbl() {
     uint8_t crc = 0;
     for (uint8_t b : ebl) crc ^= b;
     if (!writeAll(&crc, 1)) return false;
-    uint16_t ack = mChipId == 0x1c ? 0xa552 : mChipId == 0x1a ? 0xa558 : 0xa551;
-    if (!readAck(ack)) return false;
+    // Stock expects 0xa552 for chip 0x1c, 0xa558 for 0x1a, 0xa551 otherwise and
+    // 0xa554 in its boot mode 2; the T805 EBL answers 0xa554. Accept any 0xa55x.
+    uint16_t ack = 0;
+    for (int i = 0; i < 40 && (ack & 0xfff0) != 0xa550; i++)
+        if (!readAll(&ack, sizeof(ack))) return false;
+    if ((ack & 0xfff0) != 0xa550) {
+        LOG(ERROR) << "no EBL ack";
+        return false;
+    }
+    LOG(INFO) << "EBL ack 0x" << std::hex << ack;
 
     // The EBL reports its port configuration; it is sent back as is.
     uint8_t config[0x4c];
@@ -249,9 +266,27 @@ bool ModemBoot::command(uint16_t cmd, const void* data, size_t len, bool readRep
 
 bool ModemBoot::flash(uint32_t address, const std::vector<uint8_t>& image) {
     if (!command(CMD_FLASH_SET_ADDRESS, &address, 4)) return false;
-    for (size_t off = 0; off < image.size(); off += kChunk)
-        if (!command(CMD_FLASH_WRITE_BLOCK, image.data() + off, std::min(kChunk, image.size() - off)))
+    size_t seen = mUsb.pending().size();
+    for (size_t off = 0; off < image.size(); off += kChunk) {
+        if (!command(CMD_FLASH_WRITE_BLOCK, image.data() + off, std::min(kChunk, image.size() - off))) {
+            LOG(ERROR) << "write block failed at 0x" << std::hex << off << " of 0x" << image.size();
             return false;
+        }
+        // bring-up: see whether the EBL answers write blocks
+        if (mUsb.poll(1) != seen) {
+            const auto& p = mUsb.pending();
+            std::string hex;
+            for (size_t i = seen; i < p.size() && i < seen + 16; i++) {
+                char b[4];
+                snprintf(b, sizeof(b), "%02x ", p[i]);
+                hex += b;
+            }
+            LOG(WARNING) << "EBL sent " << std::dec << p.size() - seen << " bytes after block at 0x"
+                         << std::hex << off << ": " << hex;
+            seen = p.size();
+        }
+        if (off % 0x100000 == 0) LOG(INFO) << "flash 0x" << std::hex << address + off;
+    }
     return true;
 }
 
@@ -263,8 +298,20 @@ bool ModemBoot::secure(const TocEntry* secpack, const TocEntry* image,
         LOG(ERROR) << secpack->name << " is not a 0x800 secure package";
         return false;
     }
+    // The secure package ends with a load table at 0x780 of 16-byte entries
+    // {address, region size, length, flags}; the signed length of the image
+    // is there (MAIN has no size in the TOC and must not run past it).
+    uint32_t len = 0;
+    for (size_t o = 0x780; o + 16 <= pack.size(); o += 16) {
+        uint32_t a, l;
+        memcpy(&a, &pack[o], 4);
+        memcpy(&l, &pack[o + 8], 4);
+        if (a == image->address && l) { len = l; break; }
+    }
+    if (!len) len = image->size;
+    LOG(INFO) << image->name << " length 0x" << std::hex << len;
     if (!command(CMD_SEC_START, pack.data(), pack.size())) return false;
-    if (!readImage(*image, &data) || !flash(image->address, data)) return false;
+    if (!readImage(*image, &data, len) || !flash(image->address, data)) return false;
     if (extra) {
         const TocEntry* nv = entry("NV");
         if (!nv || !flash(nv->address, *extra)) return false;

@@ -149,6 +149,15 @@ bool UsbBulk::write(const void* data, size_t len, int timeoutMs) {
     return true;
 }
 
+size_t UsbBulk::poll(int timeoutMs) {
+    uint8_t buf[16384];
+    struct usbdevfs_bulktransfer bt = {.ep = mEpIn, .len = sizeof(buf), .timeout = (unsigned)timeoutMs,
+                                       .data = buf};
+    int n = ioctl(mFd, USBDEVFS_BULK, &bt);
+    if (n > 0) mPending.insert(mPending.end(), buf, buf + n);
+    return mPending.size();
+}
+
 bool UsbBulk::read(void* data, size_t len, int timeoutMs) {
     auto* p = static_cast<uint8_t*>(data);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
