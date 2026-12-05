@@ -884,7 +884,37 @@ int vcs_stop_auth_session() {
  *      4.vfmDeviceCalibrate
  */
 
+/*
+ * cmd: vfmGetSpiMode
+ * The stock transport (libvfmtztransport) sends this before vfmInitialize in
+ * every session. Besides reporting the mode, it makes the trustlet pick its
+ * SPI transfer path; without it vfmDeviceInitialize fails (palLibSpiSync,
+ * TA result 534) because the secure DMA path reads nothing.
+ */
+static int vcs_get_spi_mode() {
+    tz.fp_wsm->cmd = vfmGetSpiMode;
+    tz.fp_wsm->input.addr = 0;
+    tz.fp_wsm->input.len = 0;
+    tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
+    tz.fp_wsm->output.len = 1;  /* stock asks for exactly one byte */
+    tz.g_addrs.output_buf[0] = 0;
+    tz_transact();
+    if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmGetSpiModeRsp)) {
+        ALOGE("send vfmGetSpiMode failed, TA result=%d", tz.fp_wsm->return_code);
+        return -1;
+    }
+    /* Stock only hands the trustlet the secure DMA buffer when mode != 0. */
+    tz.fp_wsm->ion_phys_addr = tz.g_addrs.output_buf[0] ? tz.sec_buf_phys : 0;
+    ALOGI("SPI mode %u, secure DMA buffer %s", tz.g_addrs.output_buf[0],
+          tz.fp_wsm->ion_phys_addr ? "on" : "off");
+    return 0;
+}
+
 int vcs_resume() {
+    if (vcs_get_spi_mode()) {
+        return -1;
+    }
+
     tz.fp_wsm->cmd = vfmInitialize;
     tz.fp_wsm->input.len = 4;
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
@@ -1052,8 +1082,11 @@ int vcs_init() {
         return 0;
     }
 
-    if (mcOpenDevice(MC_DEVICE_ID_DEFAULT) != MC_DRV_OK) {
-        ALOGE("Opening MobiCore device failed");
+    /* A previous failed init can leave the device open (close fails while
+     * the daemon still counts sessions); reuse it instead of failing forever. */
+    mcResult_t mc = mcOpenDevice(MC_DEVICE_ID_DEFAULT);
+    if (mc != MC_DRV_OK && mc != MC_DRV_ERR_DEVICE_ALREADY_OPEN) {
+        ALOGE("Opening MobiCore device failed: 0x%x", mc);
         return -1;
     }
 
