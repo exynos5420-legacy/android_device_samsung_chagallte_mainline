@@ -50,10 +50,14 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(DEVICE_PATH)/firmware/s5p-mfc-v7.fw:$(TARGET_COPY_OUT_VENDOR)/firmware/s5p-mfc-v7.fw
 
-# Wi-Fi: upstream Cypress BCM4354 firmware + CLM (linux-firmware).
-# TODO: board NVRAM (brcmfmac4354-sdio.txt) and BT patch RAM from T805 stock
+# Wi-Fi: upstream Cypress BCM4354 firmware + CLM (linux-firmware); board NVRAM
+# (Chagall-LTE Rev0.4) and BT patch RAM (bcm4350_V0301.0591.hcd) from T805 stock
 PRODUCT_PACKAGES += \
     linux_firmware_cypress-bcm4354
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/firmware/brcm/brcmfmac4354-sdio.txt:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/brcmfmac4354-sdio.txt \
+    $(DEVICE_PATH)/firmware/brcm/BCM4354.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4354.hcd \
+    $(DEVICE_PATH)/firmware/brcm/BCM4354.hcd:$(TARGET_COPY_OUT_VENDOR)/firmware/brcm/BCM4354A2.hcd
 
 # Codec2: MFC v7 codec list (AVC/VP8 up to 1080p)
 PRODUCT_COPY_FILES += \
