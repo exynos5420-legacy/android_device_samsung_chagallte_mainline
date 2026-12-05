@@ -1,0 +1,19 @@
+# MobiCore TEE
+/(vendor|system/vendor)/bin/mcDriverDaemon                                      u:object_r:tee_exec:s0
+/dev/mobicore                                                                   u:object_r:tee_device:s0
+/dev/mobicore-user                                                              u:object_r:tee_device:s0
+/dev/s5p-smem                                                                   u:object_r:tee_device:s0
+/data/vendor/mcRegistry(/.*)?                                                   u:object_r:tee_data_file:s0
+
+# Fingerprint
+/(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.chagall  u:object_r:hal_fingerprint_default_exec:s0
+/dev/vfsspi                                                                     u:object_r:hal_fingerprint_device:s0
+/data/vendor/fingerprint(/.*)?                                                  u:object_r:hal_fingerprint_vendor_data_file:s0
+
+# Radio (Samsung IPC over HSIC)
+/(vendor|system/vendor)/bin/hw/android\.hardware\.radio-service\.samsung-ipc    u:object_r:rild_exec:s0
+/dev/umts_.*                                                                    u:object_r:radio_device:s0
+/dev/link_pm                                                                    u:object_r:radio_device:s0
+/dev/block/by-name/RADIO                                                        u:object_r:radio_block_device:s0
+
+/dev/block/by-name/EFS                                                          u:object_r:efs_block_device:s0
